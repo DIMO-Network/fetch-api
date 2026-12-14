@@ -29,6 +29,8 @@ env:
   GRPC_PORT: 8086
   CLICKHOUSE_TCP_PORT: 9440
   CLICKHOUSE_DATABASE: file_index
+  CLICKHOUSE_MAX_OPEN_CONNS: 10
+  CLICKHOUSE_MAX_IDLE_CONNS: 10
   TOKEN_EXCHANGE_JWK_KEY_SET_URL: http://dex-roles-rights.dev.svc.cluster.local:5556/keys
   TOKEN_EXCHANGE_ISSUER_URL: https://auth-roles-rights.dev.dimo.zone
   CLOUDEVENT_BUCKET: dimo-ingest-cloudevent-dev
