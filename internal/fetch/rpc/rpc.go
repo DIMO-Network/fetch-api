@@ -107,7 +107,7 @@ func (s *Server) ListCloudEvents(ctx context.Context, req *grpc.ListCloudEventsR
 	}
 	data, err := fetch.ListCloudEventsFromIndexes(ctx, s.eventService, metaList, s.buckets)
 	if err != nil {
-		return nil, status.Errorf(codes.Internal, "failed to get objects: %v", err)
+		return nil, objectError(err, "failed to get objects")
 	}
 
 	events := make([]*grpc.CloudEvent, len(data))
@@ -136,7 +136,7 @@ func (s *Server) GetLatestCloudEvent(ctx context.Context, req *grpc.GetLatestClo
 	}
 	latestData, err := fetch.GetCloudEventFromIndex(ctx, s.eventService, &metadata, s.buckets)
 	if err != nil {
-		return nil, status.Errorf(codes.Internal, "failed to get latest object: %v", err)
+		return nil, objectError(err, "failed to get latest object")
 	}
 	return &grpc.GetLatestCloudEventResponse{CloudEvent: grpc.CloudEventToProto(latestData)}, nil
 }
@@ -155,15 +155,22 @@ func (s *Server) ListCloudEventsFromIndex(ctx context.Context, req *grpc.ListClo
 	}
 	data, err := fetch.ListCloudEventsFromIndexes(ctx, s.eventService, events, s.buckets)
 	if err != nil {
-		notFoundErr := &types.NoSuchKey{}
-		if errors.As(err, &notFoundErr) {
-			return nil, status.Errorf(codes.NotFound, "no objects found: %v", err)
-		}
-		return nil, status.Errorf(codes.Internal, "failed to get objects: %v", err)
+		return nil, objectError(err, "failed to get objects")
 	}
 	dataObjects := make([]*grpc.CloudEvent, len(data))
 	for i, d := range data {
 		dataObjects[i] = grpc.CloudEventToProto(d)
 	}
 	return &grpc.ListCloudEventsFromKeysResponse{CloudEvents: dataObjects}, nil
+}
+
+// objectError maps an error from fetching objects to a gRPC status. An index entry whose
+// object is in no bucket (S3 NoSuchKey) is NotFound, the same as a missing index entry, so
+// callers treat it as "no data" rather than a server fault. Anything else is Internal.
+func objectError(err error, msg string) error {
+	var noSuchKey *types.NoSuchKey
+	if errors.As(err, &noSuchKey) {
+		return status.Errorf(codes.NotFound, "%s: %v", msg, err)
+	}
+	return status.Errorf(codes.Internal, "%s: %v", msg, err)
 }
