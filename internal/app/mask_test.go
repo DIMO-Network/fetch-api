@@ -23,7 +23,10 @@ import (
 
 // secretErrText looks like the S3/ClickHouse detail that must never reach a
 // GraphQL caller.
-const secretErrText = "get object secret-bucket/vehicle/key.json: AccessDenied"
+const secretErrText = "operation error S3: GetObject, bucket dimo-ingest-cloudevent-prod, https://10.0.0.1: AccessDenied"
+
+// secretFragments are the parts of secretErrText a response must not contain.
+var secretFragments = []string{"operation error S3", "dimo-ingest-cloudevent-prod", "10.0.0.1", "AccessDenied"}
 
 // failingConn is a ClickHouse connection whose queries fail with secretErrText.
 type failingConn struct {
@@ -115,8 +118,9 @@ func TestGraphQLErrorMasking(t *testing.T) {
 		for _, tt := range tests {
 			t.Run(epName+"/"+tt.name, func(t *testing.T) {
 				raw := execute(t, tt.ctx, query)
-				assert.NotContains(t, string(raw), "secret-bucket")
-				assert.NotContains(t, string(raw), "AccessDenied")
+				for _, secret := range secretFragments {
+					assert.NotContains(t, string(raw), secret)
+				}
 
 				var resp gqlResponse
 				require.NoError(t, json.Unmarshal(raw, &resp), string(raw))
