@@ -175,6 +175,8 @@ func CreateGRPCServer(logger *zerolog.Logger, settings *config.Settings) (*grpc.
 	grpcPanic := metrics.GRPCPanicker{Logger: logger}
 	server := grpc.NewServer(
 		grpc.UnaryInterceptor(grpc_middleware.ChainUnaryServer(
+			// Outermost, so the log line below keeps the full error and callers do not.
+			rpc.MaskInternalErrors,
 			metrics.GRPCMetricsAndLogMiddleware(logger),
 			grpc_ctxtags.UnaryServerInterceptor(),
 			grpc_prometheus.UnaryServerInterceptor,

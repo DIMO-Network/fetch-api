@@ -45,7 +45,7 @@ func (s *Server) GetLatestIndex(ctx context.Context, req *grpc.GetLatestIndexReq
 
 	if err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
-			return nil, status.Errorf(codes.NotFound, "no index key Found: %v", err)
+			return nil, status.Error(codes.NotFound, "no index key Found")
 		}
 		return nil, status.Errorf(codes.Internal, "failed to get latest index: %v", err)
 	}
@@ -72,7 +72,7 @@ func (s *Server) ListIndexes(ctx context.Context, req *grpc.ListIndexesRequest) 
 
 	if err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
-			return nil, status.Errorf(codes.NotFound, "no index key Found: %v", err)
+			return nil, status.Error(codes.NotFound, "no index key Found")
 		}
 		return nil, status.Errorf(codes.Internal, "failed to get index keys: %v", err)
 	}
@@ -101,7 +101,7 @@ func (s *Server) ListCloudEvents(ctx context.Context, req *grpc.ListCloudEventsR
 
 	if err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
-			return nil, status.Errorf(codes.NotFound, "no index keys Found: %v", err)
+			return nil, status.Error(codes.NotFound, "no index keys Found")
 		}
 		return nil, status.Errorf(codes.Internal, "failed to get index keys: %v", err)
 	}
@@ -130,7 +130,7 @@ func (s *Server) GetLatestCloudEvent(ctx context.Context, req *grpc.GetLatestClo
 
 	if err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
-			return nil, status.Errorf(codes.NotFound, "no index key Found: %v", err)
+			return nil, status.Error(codes.NotFound, "no index key Found")
 		}
 		return nil, status.Errorf(codes.Internal, "failed to get latest index: %v", err)
 	}
@@ -166,11 +166,12 @@ func (s *Server) ListCloudEventsFromIndex(ctx context.Context, req *grpc.ListClo
 
 // objectError maps an error from fetching objects to a gRPC status. An index entry whose
 // object is in no bucket (S3 NoSuchKey) is NotFound, the same as a missing index entry, so
-// callers treat it as "no data" rather than a server fault. Anything else is Internal.
+// callers treat it as "no data" rather than a server fault. Anything else is Internal, and
+// MaskInternalErrors replaces its message before it leaves the server.
 func objectError(err error, msg string) error {
 	var noSuchKey *types.NoSuchKey
 	if errors.As(err, &noSuchKey) {
-		return status.Errorf(codes.NotFound, "%s: %v", msg, err)
+		return status.Error(codes.NotFound, msg)
 	}
 	return status.Errorf(codes.Internal, "%s: %v", msg, err)
 }
