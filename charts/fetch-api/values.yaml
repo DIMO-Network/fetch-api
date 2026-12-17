@@ -2,7 +2,7 @@ replicaCount: 1
 image:
   repository: dimozone/fetch-api
   pullPolicy: IfNotPresent
-  tag: a694e8b
+  tag: 9fa0e83
 imagePullSecrets: []
 nameOverride: ''
 fullnameOverride: ''
@@ -108,7 +108,6 @@ route:
       - https://app.dev.dimo.zone
       - https://admin.dev.dimo.zone
     allowCredentials: true
-  # Per-client (Cf-Connecting-Ip) budget per Traefik pod; over it gets 429 + Retry-After (templates/httproute.yaml).
   rateLimit:
     average: 5
     burst: 10
