@@ -109,5 +109,5 @@ route:
       - https://admin.dev.dimo.zone
     allowCredentials: true
   rateLimit:
-    average: 5
-    burst: 10
+    average: 100
+    burst: 300
