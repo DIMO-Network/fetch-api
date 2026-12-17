@@ -9,6 +9,7 @@ import (
 	"github.com/DIMO-Network/cloudevent"
 	"github.com/DIMO-Network/fetch-api/internal/graph/model"
 	"github.com/DIMO-Network/fetch-api/internal/identity"
+	"github.com/DIMO-Network/server-garage/pkg/gql/errorhandler"
 	"github.com/DIMO-Network/token-exchange-api/pkg/tokenclaims"
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/stretchr/testify/assert"
@@ -100,6 +101,8 @@ func TestRequireVehicleOptsByDID(t *testing.T) {
 		require.Error(t, err)
 		assert.Nil(t, opts)
 		assert.Contains(t, err.Error(), "does not have access to this subject")
+		assert.ErrorIs(t, err, errNoAccessToSubject)
+		assert.True(t, errorhandler.IsErrCode(err, errorhandler.CodeForbidden))
 	})
 
 	t.Run("missing GetRawData permission returns required permission", func(t *testing.T) {
@@ -110,6 +113,8 @@ func TestRequireVehicleOptsByDID(t *testing.T) {
 		require.Error(t, err)
 		assert.Nil(t, opts)
 		assert.Contains(t, err.Error(), "required permission for this operation")
+		assert.ErrorIs(t, err, errNoPermission)
+		assert.True(t, errorhandler.IsErrCode(err, errorhandler.CodeForbidden))
 	})
 
 	t.Run("developer license with both location and non-location history allowed", func(t *testing.T) {
@@ -147,6 +152,8 @@ func TestRequireVehicleOptsByDID(t *testing.T) {
 		require.Error(t, err)
 		assert.Nil(t, opts)
 		assert.Contains(t, err.Error(), "no token claims")
+		assert.ErrorIs(t, err, errNoTokenClaims)
+		assert.True(t, errorhandler.IsErrCode(err, errorhandler.CodeUnauthorized))
 	})
 }
 
