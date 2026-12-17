@@ -4,7 +4,7 @@ package graph
 
 import (
 	"context"
-	"fmt"
+	"errors"
 	"slices"
 
 	"github.com/DIMO-Network/cloudevent"
@@ -12,6 +12,7 @@ import (
 	"github.com/DIMO-Network/fetch-api/internal/identity"
 	"github.com/DIMO-Network/fetch-api/pkg/eventrepo"
 	"github.com/DIMO-Network/fetch-api/pkg/grpc"
+	"github.com/DIMO-Network/server-garage/pkg/gql/errorhandler"
 	"github.com/DIMO-Network/token-exchange-api/pkg/tokenclaims"
 )
 
@@ -28,12 +29,20 @@ type Resolver struct {
 	IdentityClient identity.Client
 }
 
-// TODO(elffjs): Shouldn't these be Errors?
-const (
-	errNoTokenClaims     = "unauthorized: no token claims"
-	errNoPermission      = "unauthorized: token does not have required permission for this operation"
-	errNoAccessToSubject = "unauthorized: token does not have access to this subject"
+// Caller-facing access errors. Resolvers return them coded (see callerError)
+// so errorhandler.MaskRawErrors passes them through with their message; any
+// other uncoded resolver error reaches the caller as "internal server error".
+var (
+	errNoTokenClaims     = errors.New("unauthorized: no token claims")
+	errNoPermission      = errors.New("unauthorized: token does not have required permission for this operation")
+	errNoAccessToSubject = errors.New("unauthorized: token does not have access to this subject")
 )
+
+// callerError codes err for the GraphQL caller, keeping its message. The
+// sentinel stays in the gqlerror's Err, so errors.Is still matches it.
+func callerError(ctx context.Context, err error, code string) error {
+	return errorhandler.NewErrorWithMsg(ctx, err, err.Error(), code)
+}
 
 // requireSubjectOptsByDID validates raw-data access and returns advanced search options for the DID.
 // requestedDID: the DID from the client (e.g. cloudEvents(did: "...")).
@@ -56,14 +65,14 @@ func (r *queryResolver) requireSubjectOptsByDID(ctx context.Context, requestedDI
 func requireRawDataToken(ctx context.Context) (*tokenclaims.Token, error) {
 	tok, _ := ctx.Value(ClaimsContextKey{}).(*tokenclaims.Token)
 	if tok == nil {
-		return nil, fmt.Errorf("%s", errNoTokenClaims)
+		return nil, callerError(ctx, errNoTokenClaims, errorhandler.CodeUnauthorized)
 	}
 	hasGetRawData := slices.Contains(tok.Permissions, tokenclaims.PermissionGetRawData)
 	hasLocationHistory := slices.Contains(tok.Permissions, tokenclaims.PermissionGetLocationHistory)
 	hasNonLocationHistory := slices.Contains(tok.Permissions, tokenclaims.PermissionGetNonLocationHistory)
 	hasAllTimeData := hasLocationHistory && hasNonLocationHistory
 	if !hasGetRawData && !hasAllTimeData {
-		return nil, fmt.Errorf("%s", errNoPermission)
+		return nil, callerError(ctx, errNoPermission, errorhandler.CodeForbidden)
 	}
 	return tok, nil
 }
@@ -79,14 +88,14 @@ func (r *queryResolver) ensureRequestedDIDLinkedToPermissionedSubject(ctx contex
 	// Device-resolution path requires an ERC721 DID.
 	requestedDIDParsed, err := cloudevent.DecodeERC721DID(requestedDID)
 	if err != nil {
-		return "", fmt.Errorf("%s", errNoAccessToSubject)
+		return "", callerError(ctx, errNoAccessToSubject, errorhandler.CodeForbidden)
 	}
 	if r.IdentityClient == nil {
-		return "", fmt.Errorf("%s", errNoAccessToSubject)
+		return "", callerError(ctx, errNoAccessToSubject, errorhandler.CodeForbidden)
 	}
 	linkedDID, err := r.IdentityClient.GetLinkedDIDForDevice(ctx, requestedDIDParsed.String())
 	if err != nil || linkedDID != tokenSubjectDID {
-		return "", fmt.Errorf("%s", errNoAccessToSubject)
+		return "", callerError(ctx, errNoAccessToSubject, errorhandler.CodeForbidden)
 	}
 	return requestedDIDParsed.String(), nil
 }
