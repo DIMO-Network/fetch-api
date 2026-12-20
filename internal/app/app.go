@@ -192,7 +192,13 @@ func CreateGRPCServer(logger *zerolog.Logger, settings *config.Settings) (*grpc.
 	s3Client := s3ClientFromSettings(settings)
 	eventService := eventrepo.New(chConn, s3Client, s3.NewPresignClient(s3Client), settings.ParquetBucket, settings.BlobBucket)
 
-	rpcServer := rpc.NewServer([]string{settings.CloudEventBucket, settings.EphemeralBucket, settings.ParquetBucket}, eventService)
+	jwtValidator, err := auth.NewValidator(settings.TokenExchangeIssuer, settings.TokenExchangeJWTKeySetURL)
+	if err != nil {
+		return nil, fmt.Errorf("failed to create gRPC JWT validator: %w", err)
+	}
+	authorizer := rpc.NewAuthorizer(jwtValidator, auth.TokenFromValidated, settings.FetchGRPCRequireJWT, logger)
+
+	rpcServer := rpc.NewServer([]string{settings.CloudEventBucket, settings.EphemeralBucket, settings.ParquetBucket}, eventService, authorizer)
 
 	grpcPanic := metrics.GRPCPanicker{Logger: logger}
 	server := grpc.NewServer(
@@ -203,6 +209,8 @@ func CreateGRPCServer(logger *zerolog.Logger, settings *config.Settings) (*grpc.
 			grpc_ctxtags.UnaryServerInterceptor(),
 			grpc_prometheus.UnaryServerInterceptor,
 			recovery.UnaryServerInterceptor(recovery.WithRecoveryHandler(grpcPanic.GRPCPanicRecoveryHandler)),
+			// Innermost: metrics and logs above see the codes it returns.
+			authorizer.UnaryInterceptor(),
 		)),
 		grpc.StreamInterceptor(grpc_prometheus.StreamServerInterceptor),
 	)

@@ -4,6 +4,7 @@ package rpc
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
 
 	"github.com/DIMO-Network/cloudevent"
@@ -13,6 +14,7 @@ import (
 	"github.com/aws/aws-sdk-go-v2/service/s3/types"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
+	"google.golang.org/protobuf/types/known/wrapperspb"
 )
 
 // Server is used to implement grpc.IndexRepoServiceServer.
@@ -20,13 +22,17 @@ type Server struct {
 	eventService *eventrepo.Service
 	grpc.UnimplementedFetchServiceServer
 	buckets []string
+	auth    *Authorizer
 }
 
-// NewServer creates a new Server instance.
-func NewServer(buckets []string, eventService *eventrepo.Service) *Server {
+// NewServer creates a new Server instance. auth checks the index rows that
+// ListCloudEventsFromIndex reads; its interceptor must be installed on the
+// gRPC server too.
+func NewServer(buckets []string, eventService *eventrepo.Service, auth *Authorizer) *Server {
 	return &Server{
 		eventService: eventService,
 		buckets:      buckets,
+		auth:         auth,
 	}
 }
 
@@ -141,16 +147,48 @@ func (s *Server) GetLatestCloudEvent(ctx context.Context, req *grpc.GetLatestClo
 	return &grpc.GetLatestCloudEventResponse{CloudEvent: grpc.CloudEventToProto(latestData)}, nil
 }
 
-// ListCloudEventsFromIndex translates the gRPC call to the indexrepo type and fetches data for the given index keys.
+// ListCloudEventsFromIndex returns the cloud events behind the given index keys.
+// Only the subject and key of each index are taken from the caller: the rows
+// are looked up in the index under that subject, and the stored header and
+// object reference are used, so a caller cannot point the server at an object
+// that is not indexed for the subject (or at another bucket). A key that is
+// not indexed for its subject is NotFound.
 func (s *Server) ListCloudEventsFromIndex(ctx context.Context, req *grpc.ListCloudEventsFromKeysRequest) (*grpc.ListCloudEventsFromKeysResponse, error) {
 	protoIndexList := req.GetIndexes()
+	if len(protoIndexList) > maxIndexKeys {
+		return nil, status.Errorf(codes.InvalidArgument, "at most %d indexes per request", maxIndexKeys)
+	}
+	keysBySubject := map[string][]string{}
+	for _, index := range protoIndexList {
+		subject := index.GetHeader().GetSubject()
+		key := index.GetData().GetKey()
+		if subject == "" || key == "" {
+			return nil, status.Error(codes.InvalidArgument, "every index needs a header subject and a key")
+		}
+		keysBySubject[subject] = append(keysBySubject[subject], key)
+	}
+	type subjectKey struct{ subject, key string }
+	stored := make(map[subjectKey]cloudevent.CloudEvent[eventrepo.ObjectInfo], len(protoIndexList))
+	for subject, keys := range keysBySubject {
+		rows, err := s.eventService.ListIndexesForKeys(ctx, subject, keys)
+		if err != nil {
+			return nil, status.Errorf(codes.Internal, "failed to look up index keys: %v", err)
+		}
+		for _, row := range rows {
+			stored[subjectKey{subject, row.Data.Key}] = row
+		}
+	}
 	events := make([]cloudevent.CloudEvent[eventrepo.ObjectInfo], len(protoIndexList))
 	for i, index := range protoIndexList {
-		events[i] = cloudevent.CloudEvent[eventrepo.ObjectInfo]{
-			CloudEventHeader: index.GetHeader().AsCloudEventHeader(),
-			Data: eventrepo.ObjectInfo{
-				Key: index.GetData().GetKey(),
-			},
+		row, ok := stored[subjectKey{index.GetHeader().GetSubject(), index.GetData().GetKey()}]
+		if !ok {
+			return nil, status.Error(codes.NotFound, "index key not found for subject")
+		}
+		events[i] = row
+	}
+	if s.auth != nil {
+		if err := s.auth.checkIndexRows(ctx, events); err != nil {
+			return nil, err
 		}
 	}
 	data, err := fetch.ListCloudEventsFromIndexes(ctx, s.eventService, events, s.buckets)
@@ -162,6 +200,60 @@ func (s *Server) ListCloudEventsFromIndex(ctx context.Context, req *grpc.ListClo
 		dataObjects[i] = grpc.CloudEventToProto(d)
 	}
 	return &grpc.ListCloudEventsFromKeysResponse{CloudEvents: dataObjects}, nil
+}
+
+// maxIndexKeys caps ListCloudEventsFromIndex requests (the index query limit).
+const maxIndexKeys = 1000
+
+// deviceDefinitionType is the cloud event type of device definition documents.
+const deviceDefinitionType = "dimo.document.devicedefinition"
+
+type deviceDefinitionDoc struct {
+	Data struct {
+		DeviceDefinitionID string `json:"deviceDefinitionId"`
+		Manufacturer       struct {
+			Name string `json:"name"`
+		} `json:"manufacturer"`
+		Model string `json:"model"`
+		Year  int32  `json:"year"`
+	} `json:"data"`
+}
+
+// GetDefinition returns the device definition fields of the vehicle's latest
+// dimo.document.devicedefinition document, NotFound when it has none. It needs
+// no token, so it reads that one type and returns only these fields.
+func (s *Server) GetDefinition(ctx context.Context, req *grpc.GetDefinitionRequest) (*grpc.GetDefinitionResponse, error) {
+	subject := req.GetSubject()
+	if _, err := cloudevent.DecodeERC721DID(subject); err != nil {
+		return nil, status.Error(codes.InvalidArgument, "subject must be a vehicle DID")
+	}
+	index, err := s.eventService.GetLatestIndex(ctx, &grpc.SearchOptions{
+		Subject: wrapperspb.String(subject),
+		Type:    wrapperspb.String(deviceDefinitionType),
+	})
+	if err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return nil, status.Error(codes.NotFound, "no device definition document")
+		}
+		return nil, status.Errorf(codes.Internal, "failed to get latest index: %v", err)
+	}
+	event, err := fetch.GetCloudEventFromIndex(ctx, s.eventService, &index, s.buckets)
+	if err != nil {
+		return nil, objectError(err, "failed to get device definition document")
+	}
+	if len(event.Data) == 0 {
+		return nil, status.Error(codes.NotFound, "empty device definition document")
+	}
+	var doc deviceDefinitionDoc
+	if err := json.Unmarshal(event.Data, &doc); err != nil {
+		return nil, status.Errorf(codes.Internal, "failed to decode device definition document: %v", err)
+	}
+	return &grpc.GetDefinitionResponse{
+		DeviceDefinitionId: doc.Data.DeviceDefinitionID,
+		Make:               doc.Data.Manufacturer.Name,
+		Model:              doc.Data.Model,
+		Year:               doc.Data.Year,
+	}, nil
 }
 
 // objectError maps an error from fetching objects to a gRPC status. An index entry whose

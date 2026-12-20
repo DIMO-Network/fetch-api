@@ -1294,3 +1294,37 @@ func TestTombstoneSuppression(t *testing.T) {
 		)
 	})
 }
+
+func TestListIndexesForKeys(t *testing.T) {
+	t.Parallel()
+	chContainer := setupClickHouseContainer(t)
+	conn, err := chContainer.GetClickHouseAsConn()
+	require.NoError(t, err)
+	ctx := context.Background()
+	contractAddr := randAddress()
+	subject := cloudevent.ERC721DID{ChainID: 153, ContractAddress: contractAddr, TokenID: big.NewInt(1)}.String()
+	other := cloudevent.ERC721DID{ChainID: 153, ContractAddress: contractAddr, TokenID: big.NewInt(2)}.String()
+	now := time.Now()
+
+	mine := &cloudevent.CloudEventHeader{ID: "k-mine", Subject: subject, Type: cloudevent.TypeFingerprint, Source: "s", Producer: "p", Time: now}
+	theirs := &cloudevent.CloudEventHeader{ID: "k-theirs", Subject: other, Type: cloudevent.TypeStatus, Source: "s", Producer: "p", Time: now}
+	mineKey := insertTestData(t, ctx, conn, mine)
+	theirsKey := insertTestData(t, ctx, conn, theirs)
+
+	svc := eventrepo.New(conn, nil, nil, "", "")
+
+	rows, err := svc.ListIndexesForKeys(ctx, subject, []string{mineKey, theirsKey, "s3://other-bucket/x.parquet#0"})
+	require.NoError(t, err)
+	require.Len(t, rows, 1, "only the subject's own indexed key comes back")
+	require.Equal(t, mineKey, rows[0].Data.Key)
+	require.Equal(t, subject, rows[0].Subject)
+	require.Equal(t, cloudevent.TypeFingerprint, rows[0].Type)
+
+	rows, err = svc.ListIndexesForKeys(ctx, subject, []string{theirsKey})
+	require.NoError(t, err)
+	require.Empty(t, rows, "another subject's key is not returned")
+
+	rows, err = svc.ListIndexesForKeys(ctx, subject, nil)
+	require.NoError(t, err)
+	require.Empty(t, rows)
+}
