@@ -2,7 +2,7 @@ replicaCount: 1
 image:
   repository: dimozone/fetch-api
   pullPolicy: IfNotPresent
-  tag: cc3a383
+  tag: '8886978'
 imagePullSecrets: []
 nameOverride: ''
 fullnameOverride: ''
@@ -38,8 +38,6 @@ env:
   PARQUET_BUCKET: dimo-storage-dev
   BLOB_BUCKET: dimo-blob-storage-dev
   S3_AWS_REGION: us-east-2
-  # Refuse fetch gRPC calls (except GetDefinition) without a token that grants them.
-  # false = log mode: counted in fetch_grpc_auth_total, still served.
   FETCH_GRPC_REQUIRE_JWT: false
   IDENTITY_API_URL: https://identity-api.dev.dimo.zone/query
   SUBJECT_RATE_LIMIT_PER_SECOND: '50'
