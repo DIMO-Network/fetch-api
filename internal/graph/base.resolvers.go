@@ -98,7 +98,7 @@ func (r *queryResolver) LatestCloudEvent(ctx context.Context, did string, filter
 		return nil, err
 	}
 	if idx.Data.DataIndexKey != "" {
-		url, err := r.EventService.PresignBlobURL(ctx, idx.Data.DataIndexKey)
+		url, err := r.EventService.PresignBlobURL(ctx, idx.Subject, idx.Data.DataIndexKey)
 		if err != nil {
 			return nil, err
 		}
@@ -132,7 +132,7 @@ func (r *queryResolver) CloudEvents(ctx context.Context, did string, limit *int,
 
 	for i, idx := range list {
 		if idx.Data.DataIndexKey != "" {
-			url, err := r.EventService.PresignBlobURL(ctx, idx.Data.DataIndexKey)
+			url, err := r.EventService.PresignBlobURL(ctx, idx.Subject, idx.Data.DataIndexKey)
 			if err != nil {
 				return nil, err
 			}

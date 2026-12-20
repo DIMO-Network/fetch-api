@@ -50,6 +50,14 @@ type Service struct {
 // names a bucket the service is not configured to read.
 var ErrBucketNotAllowed = errors.New("bucket not allowed")
 
+// ErrBlobKeyNotAllowed is returned when an event's data_index_key does not
+// point at a blob stored for that event's own subject.
+var ErrBlobKeyNotAllowed = errors.New("blob key not allowed for subject")
+
+// BlobKeyPrefix is where DIS stores externalized payloads:
+// cloudevent/blobs/<subject>/<yyyy>/<mm>/<dd>/<uuid>.
+const BlobKeyPrefix = "cloudevent/blobs/"
+
 // ObjectInfo is the information about the object in S3.
 type ObjectInfo struct {
 	// Key is the index_key — a pointer into parquet (key#row) or a legacy JSON object.
@@ -119,8 +127,32 @@ func (s *Service) resolveParquetRef(indexKey string) (bucket, objectKey string, 
 	return bucket, objectKey, rowOffset, nil
 }
 
-// PresignBlobURL returns a short-lived presigned GET URL for the given S3 key in the blob bucket.
-func (s *Service) PresignBlobURL(ctx context.Context, key string) (string, error) {
+// BlobKeyAllowed reports whether key is a blob stored for subject, that is it
+// sits under BlobKeyPrefix + subject + "/" and has no empty, "." or ".."
+// segments.
+func BlobKeyAllowed(subject, key string) bool {
+	if subject == "" {
+		return false
+	}
+	want := BlobKeyPrefix + subject + "/"
+	if !strings.HasPrefix(key, want) || len(key) == len(want) {
+		return false
+	}
+	for _, seg := range strings.Split(key[len(BlobKeyPrefix):], "/") {
+		if seg == "" || seg == "." || seg == ".." {
+			return false
+		}
+	}
+	return true
+}
+
+// PresignBlobURL returns a short-lived presigned GET URL for the given S3 key in
+// the blob bucket. The key must be a blob stored for subject (the event's own
+// subject), so an event can never be made to hand out another subject's blob.
+func (s *Service) PresignBlobURL(ctx context.Context, subject, key string) (string, error) {
+	if !BlobKeyAllowed(subject, key) {
+		return "", fmt.Errorf("%w: %q", ErrBlobKeyNotAllowed, key)
+	}
 	if s.presigner == nil {
 		return "", fmt.Errorf("presigner not configured")
 	}
