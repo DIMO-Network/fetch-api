@@ -15,6 +15,34 @@ import (
 	"github.com/DIMO-Network/fetch-api/pkg/eventrepo"
 )
 
+const (
+	testSubject = "did:erc721:137:0xbA5738a18d83D41847dfFbDC6101d37C69c9B0cF:42"
+	testBlobKey = "cloudevent/blobs/" + testSubject + "/2026/12/20/b9215ddd-5888-49ca-b247-0a5f1b631413"
+)
+
+func TestPresignBlobURL_RefusesOtherSubjectsKeys(t *testing.T) {
+	t.Parallel()
+	ctrl := gomock.NewController(t)
+	mockPresigner := NewMockPresigner(ctrl) // no calls expected
+	svc := eventrepo.New(nil, nil, mockPresigner, "", "test-bucket")
+
+	for _, key := range []string{
+		"cloudevent/blobs/did:erc721:137:0xbA5738a18d83D41847dfFbDC6101d37C69c9B0cF:7/2026/12/20/x",
+		"cloudevent/blobs/did:erc721:137:0xbA5738a18d83D41847dfFbDC6101d37C69c9B0cF:420/2026/12/20/x",
+		"cloudevent/blobs/" + testSubject + "/",
+		"cloudevent/blobs/" + testSubject + "/../did:erc721:137:0xbA5738a18d83D41847dfFbDC6101d37C69c9B0cF:7/x",
+		"cloudevent/blobs/" + testSubject + "//x",
+		"cloudevent/valid/" + testSubject + "/x",
+		"other/" + testSubject + "/x",
+		"",
+	} {
+		_, err := svc.PresignBlobURL(context.Background(), testSubject, key)
+		require.ErrorIs(t, err, eventrepo.ErrBlobKeyNotAllowed, key)
+	}
+	_, err := svc.PresignBlobURL(context.Background(), "", testBlobKey)
+	require.ErrorIs(t, err, eventrepo.ErrBlobKeyNotAllowed)
+}
+
 func TestPresignBlobURL(t *testing.T) {
 	t.Parallel()
 	ctrl := gomock.NewController(t)
@@ -22,8 +50,8 @@ func TestPresignBlobURL(t *testing.T) {
 
 	const (
 		bucket      = "test-bucket"
-		key         = "cloudevent/blobs/some-scan.bin"
-		expectedURL = "https://s3.amazonaws.com/test-bucket/cloudevent/blobs/some-scan.bin?X-Amz-Signature=abc123"
+		key         = "cloudevent/blobs/" + testSubject + "/2026/12/20/some-scan"
+		expectedURL = "https://s3.amazonaws.com/test-bucket/cloudevent/blobs/some-scan?X-Amz-Signature=abc123"
 	)
 
 	svc := eventrepo.New(nil, nil, mockPresigner, "", bucket)
@@ -44,7 +72,7 @@ func TestPresignBlobURL(t *testing.T) {
 			return &v4.PresignedHTTPRequest{URL: expectedURL}, nil
 		})
 
-	url, err := svc.PresignBlobURL(context.Background(), key)
+	url, err := svc.PresignBlobURL(context.Background(), testSubject, key)
 	require.NoError(t, err)
 	assert.Equal(t, expectedURL, url)
 }
@@ -60,7 +88,7 @@ func TestPresignBlobURL_PresignerError(t *testing.T) {
 		PresignGetObject(gomock.Any(), gomock.Any(), gomock.Any()).
 		Return(nil, fmt.Errorf("signing failure"))
 
-	_, err := svc.PresignBlobURL(context.Background(), "cloudevent/blobs/test.bin")
+	_, err := svc.PresignBlobURL(context.Background(), testSubject, testBlobKey)
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "signing failure")
 }
@@ -69,7 +97,7 @@ func TestPresignBlobURL_NilPresigner(t *testing.T) {
 	t.Parallel()
 	svc := eventrepo.New(nil, nil, nil, "", "test-bucket")
 
-	_, err := svc.PresignBlobURL(context.Background(), "cloudevent/blobs/test.bin")
+	_, err := svc.PresignBlobURL(context.Background(), testSubject, testBlobKey)
 	require.Error(t, err)
 }
 
@@ -80,7 +108,7 @@ func TestPresignBlobURL_NoBucket(t *testing.T) {
 
 	svc := eventrepo.New(nil, nil, mockPresigner, "", "")
 
-	_, err := svc.PresignBlobURL(context.Background(), "cloudevent/blobs/test.bin")
+	_, err := svc.PresignBlobURL(context.Background(), testSubject, testBlobKey)
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "blob bucket not configured")
 }
