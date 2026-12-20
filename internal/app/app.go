@@ -50,6 +50,7 @@ func New(settings config.Settings) (*App, error) {
 	s3Client := s3ClientFromSettings(&settings)
 	buckets := []string{settings.CloudEventBucket, settings.EphemeralBucket, settings.ParquetBucket}
 	eventService := eventrepo.New(chConn, s3Client, s3.NewPresignClient(s3Client), settings.ParquetBucket, settings.BlobBucket)
+	eventService.AllowBuckets(settings.CloudEventBucket, settings.EphemeralBucket)
 
 	var identityClient identity.Client
 	if settings.IdentityAPIURL != "" {
@@ -191,6 +192,7 @@ func CreateGRPCServer(logger *zerolog.Logger, settings *config.Settings) (*grpc.
 
 	s3Client := s3ClientFromSettings(settings)
 	eventService := eventrepo.New(chConn, s3Client, s3.NewPresignClient(s3Client), settings.ParquetBucket, settings.BlobBucket)
+	eventService.AllowBuckets(settings.CloudEventBucket, settings.EphemeralBucket)
 
 	rpcServer := rpc.NewServer([]string{settings.CloudEventBucket, settings.EphemeralBucket, settings.ParquetBucket}, eventService)
 

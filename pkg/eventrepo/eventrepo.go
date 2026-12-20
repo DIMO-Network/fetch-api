@@ -6,6 +6,7 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"strings"
 	"time"
@@ -39,7 +40,15 @@ type Service struct {
 	// blobBucket is the object storage bucket for externalized event payloads
 	// (referenced by data_index_key).
 	blobBucket string
+	// allowedBuckets are the only buckets an s3:// URI in a parquet index_key
+	// may name. Index keys reach ListCloudEventsFromIndexes from gRPC callers,
+	// so without this a caller could read from any bucket the pod can access.
+	allowedBuckets map[string]struct{}
 }
+
+// ErrBucketNotAllowed is returned for a parquet index_key whose s3:// URI
+// names a bucket the service is not configured to read.
+var ErrBucketNotAllowed = errors.New("bucket not allowed")
 
 // ObjectInfo is the information about the object in S3.
 type ObjectInfo struct {
@@ -67,13 +76,47 @@ const presignTTL = 15 * time.Minute
 
 // New creates a new instance of Service.
 func New(chConn clickhouse.Conn, objGetter ObjectGetter, presigner Presigner, parquetBucket, blobBucket string) *Service {
-	return &Service{
+	s := &Service{
 		objGetter:     objGetter,
 		presigner:     presigner,
 		chConn:        chConn,
 		parquetBucket: parquetBucket,
 		blobBucket:    blobBucket,
 	}
+	s.AllowBuckets(parquetBucket)
+	return s
+}
+
+// AllowBuckets adds buckets that s3:// URIs in parquet index keys may name.
+// The parquet bucket is always allowed. Call it before serving requests.
+func (s *Service) AllowBuckets(buckets ...string) {
+	if s.allowedBuckets == nil {
+		s.allowedBuckets = make(map[string]struct{}, len(buckets))
+	}
+	for _, b := range buckets {
+		if b != "" {
+			s.allowedBuckets[b] = struct{}{}
+		}
+	}
+}
+
+// resolveParquetRef parses a parquet index_key and returns the bucket to read,
+// defaulting to the parquet bucket and refusing buckets not allowed.
+func (s *Service) resolveParquetRef(indexKey string) (bucket, objectKey string, rowOffset int64, err error) {
+	bucket, objectKey, rowOffset, err = parseParquetRef(indexKey)
+	if err != nil {
+		return "", "", 0, err
+	}
+	if bucket == "" {
+		bucket = s.parquetBucket
+	}
+	if bucket == "" {
+		return "", "", 0, fmt.Errorf("parquet bucket not configured and index_key has no s3:// URI: %s", indexKey)
+	}
+	if _, ok := s.allowedBuckets[bucket]; !ok {
+		return "", "", 0, fmt.Errorf("%w: %q", ErrBucketNotAllowed, bucket)
+	}
+	return bucket, objectKey, rowOffset, nil
 }
 
 // PresignBlobURL returns a short-lived presigned GET URL for the given S3 key in the blob bucket.
@@ -346,15 +389,9 @@ func (s *Service) ListCloudEventsFromIndexes(ctx context.Context, indexes []clou
 	for i := range indexes {
 		key := indexes[i].Data.Key
 		if parquet.IsParquetRef(key) {
-			bucket, objectKey, rowOffset, err := parseParquetRef(key)
+			bucket, objectKey, rowOffset, err := s.resolveParquetRef(key)
 			if err != nil {
 				return nil, fmt.Errorf("parse parquet ref: %w", err)
-			}
-			if bucket == "" {
-				bucket = s.parquetBucket
-			}
-			if bucket == "" {
-				return nil, fmt.Errorf("parquet bucket not configured and index_key has no s3:// URI: %s", key)
 			}
 			parquetGroups[objectKey] = append(parquetGroups[objectKey], parquetItem{
 				idx: i, bucket: bucket, objectKey: objectKey, rowOffset: rowOffset,
@@ -477,16 +514,9 @@ func (s *Service) GetObjectFromKey(ctx context.Context, key, bucketName string) 
 
 // getCloudEventFromParquet retrieves a full RawEvent from a parquet file via SeekToRow.
 func (s *Service) getCloudEventFromParquet(ctx context.Context, key string) (cloudevent.RawEvent, error) {
-	bucket, objectKey, rowOffset, err := parseParquetRef(key)
+	bucket, objectKey, rowOffset, err := s.resolveParquetRef(key)
 	if err != nil {
 		return cloudevent.RawEvent{}, fmt.Errorf("failed to parse parquet index_key: %w", err)
-	}
-
-	if bucket == "" {
-		bucket = s.parquetBucket
-	}
-	if bucket == "" {
-		return cloudevent.RawEvent{}, fmt.Errorf("parquet bucket not configured and index_key has no s3:// URI: %s", key)
 	}
 
 	reader, err := NewS3ReaderAt(ctx, s.objGetter, bucket, objectKey)
