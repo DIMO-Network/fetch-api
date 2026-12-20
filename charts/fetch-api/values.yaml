@@ -38,7 +38,7 @@ env:
   PARQUET_BUCKET: dimo-storage-dev
   BLOB_BUCKET: dimo-blob-storage-dev
   S3_AWS_REGION: us-east-2
-  FETCH_GRPC_REQUIRE_JWT: false
+  FETCH_GRPC_REQUIRE_JWT: true
   IDENTITY_API_URL: https://identity-api.dev.dimo.zone/query
   SUBJECT_RATE_LIMIT_PER_SECOND: '50'
   SUBJECT_RATE_LIMIT_BURST: '150'
