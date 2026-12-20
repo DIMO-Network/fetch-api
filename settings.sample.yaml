@@ -20,3 +20,7 @@ S3_AWS_REGION: ""
 S3_AWS_ACCESS_KEY_ID: ""
 S3_AWS_SECRET_ACCESS_KEY: ""
 IDENTITY_API_URL: ""
+# Per-pod limit per authenticated token subject (developer license), on /query and /mcp.
+# Empty = default (50/s, burst 150); SUBJECT_RATE_LIMIT_PER_SECOND 0 = off.
+SUBJECT_RATE_LIMIT_PER_SECOND: ''
+SUBJECT_RATE_LIMIT_BURST: ''

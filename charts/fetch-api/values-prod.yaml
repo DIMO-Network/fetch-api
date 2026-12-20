@@ -15,6 +15,8 @@ env:
   BLOB_BUCKET: dimo-blob-storage-prod
   VEHICLE_NFT_ADDRESS: '0xbA5738a18d83D41847dfFbDC6101d37C69c9B0cF'
   IDENTITY_API_URL: https://identity-api.dimo.zone/query
+  SUBJECT_RATE_LIMIT_PER_SECOND: '50'
+  SUBJECT_RATE_LIMIT_BURST: '150'
 resources:
   limits:
     cpu: 1
