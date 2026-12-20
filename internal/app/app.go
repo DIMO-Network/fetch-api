@@ -1,8 +1,10 @@
 package app
 
 import (
+	"context"
 	"fmt"
 	"net/http"
+
 	"github.com/99designs/gqlgen/graphql"
 	"github.com/99designs/gqlgen/graphql/executor"
 	"github.com/99designs/gqlgen/graphql/handler"
@@ -16,11 +18,11 @@ import (
 	"github.com/DIMO-Network/fetch-api/internal/limits"
 	"github.com/DIMO-Network/fetch-api/pkg/eventrepo"
 	fetchgrpc "github.com/DIMO-Network/fetch-api/pkg/grpc"
-	"github.com/aws/aws-sdk-go-v2/service/s3"
 	"github.com/DIMO-Network/server-garage/pkg/gql/errorhandler"
 	gqlmetrics "github.com/DIMO-Network/server-garage/pkg/gql/metrics"
 	"github.com/DIMO-Network/server-garage/pkg/mcpserver"
 	"github.com/DIMO-Network/shared/pkg/middleware/metrics"
+	"github.com/aws/aws-sdk-go-v2/service/s3"
 	grpc_middleware "github.com/grpc-ecosystem/go-grpc-middleware"
 	grpc_ctxtags "github.com/grpc-ecosystem/go-grpc-middleware/tags"
 	"github.com/grpc-ecosystem/go-grpc-middleware/v2/interceptors/recovery"
@@ -71,21 +73,37 @@ func New(settings config.Settings) (*App, error) {
 		return nil, fmt.Errorf("couldn't create request time limit middleware: %w", err)
 	}
 
-	authChain := func(inner http.Handler) http.Handler {
-		return PanicRecoveryMiddleware(
+	rps, burst, err := settings.SubjectRateLimit()
+	if err != nil {
+		return nil, fmt.Errorf("invalid subject rate limit: %w", err)
+	}
+	if rps <= 0 {
+		zerolog.Ctx(context.Background()).Warn().Msg("SUBJECT_RATE_LIMIT_PER_SECOND=0: /query and /mcp have no per-subject rate limit")
+	} else {
+		zerolog.Ctx(context.Background()).Info().Float64("perSecond", rps).Int("burst", burst).Msg("Per-subject rate limit on /query and /mcp (per pod).")
+	}
+
+	// authChain wraps one endpoint; each endpoint gets its own rate-limit
+	// buckets, so /mcp is limited apart from /query. limitBody is outermost so
+	// an oversized body is refused before any other work.
+	authChain := func(endpoint string, inner http.Handler) http.Handler {
+		return limitBody(PanicRecoveryMiddleware(
 			LoggerMiddleware(
 				limiter.AddRequestTimeout(
 					jwtMiddleware.CheckJWT(
-						authLoggerMiddleware(
-							auth.AddClaimHandler(inner),
+						// After CheckJWT, so the subject it keys on is verified.
+						newSubjectRateLimit(endpoint, rps, burst)(
+							authLoggerMiddleware(
+								auth.AddClaimHandler(inner),
+							),
 						),
 					),
 				),
 			),
-		)
+		))
 	}
 
-	serverHandler := authChain(gqlSrv)
+	serverHandler := authChain("query", gqlSrv)
 
 	// The MCP executor gets the same extension set as the HTTP GraphQL server
 	// so tool calls are complexity-limited, traced, and error-shaped identically.
@@ -99,7 +117,7 @@ func New(settings config.Settings) (*App, error) {
 
 	return &App{
 		Handler:    serverHandler,
-		MCPHandler: authChain(mcpHandler),
+		MCPHandler: authChain("mcp", mcpHandler),
 		cleanup:    func() {},
 	}, nil
 }
@@ -124,6 +142,8 @@ func newExecutableSchema(eventService *eventrepo.Service, buckets []string, iden
 // newGraphQLHandler creates a configured gqlgen handler.Server.
 func newGraphQLHandler(es graphql.ExecutableSchema) *handler.Server {
 	srv := handler.New(es)
+	srv.SetParserTokenLimit(maxQueryTokens)
+	srv.SetValidationRulesFn(cappedValidationRules)
 	srv.AddTransport(transport.Options{})
 	srv.AddTransport(transport.GET{})
 	srv.AddTransport(transport.POST{})
@@ -131,10 +151,12 @@ func newGraphQLHandler(es graphql.ExecutableSchema) *handler.Server {
 	return srv
 }
 
-// newMCPExecutor creates the MCP GraphQL executor with the same extension set
-// as the HTTP GraphQL server.
+// newMCPExecutor creates the MCP GraphQL executor with the same parser and
+// validation limits and the same extension set as the HTTP GraphQL server.
 func newMCPExecutor(es graphql.ExecutableSchema) mcpserver.GraphQLExecutor {
 	return mcpserver.NewGQLGenExecutor(es, func(e *executor.Executor) {
+		e.SetParserTokenLimit(maxQueryTokens)
+		e.SetDefaultRulesFn(cappedValidationRules)
 		configureGQLExtensions(e)
 	})
 }
