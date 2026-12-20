@@ -338,8 +338,14 @@ func bearerFromMetadata(ctx context.Context) string {
 	return tok
 }
 
-// callerName returns the ServiceAccount name from the Linkerd client identity
-// header (for metrics and logs only, never for decisions), or "unknown".
+// knownCallers are the ServiceAccount names (env suffix stripped) reported as
+// themselves in the caller label; any other value becomes "other", so a client
+// that sets the header cannot grow the metric's label set.
+var knownCallers = map[string]bool{"identity-api": true, "telemetry-api": true, "attestation-api": true}
+
+// callerName returns the caller ServiceAccount from the Linkerd client identity
+// header, bounded to knownCallers ("other" / "unknown" otherwise). It labels
+// metrics and logs only and is never used for decisions.
 func callerName(ctx context.Context) string {
 	md, ok := metadata.FromIncomingContext(ctx)
 	if !ok {
@@ -350,5 +356,9 @@ func callerName(ctx context.Context) string {
 		return "unknown"
 	}
 	name, _, _ := strings.Cut(vals[0], ".")
+	base := strings.TrimSuffix(strings.TrimSuffix(name, "-prod"), "-dev")
+	if !knownCallers[base] {
+		return "other"
+	}
 	return name
 }

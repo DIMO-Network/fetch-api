@@ -228,6 +228,10 @@ func TestBearerAndCaller(t *testing.T) {
 	if got := callerName(ctx); got != "telemetry-api-prod" {
 		t.Fatalf("caller = %q", got)
 	}
+	spoofed := metadata.NewIncomingContext(context.Background(), metadata.Pairs("l5d-client-id", "random-1234.x"))
+	if got := callerName(spoofed); got != "other" {
+		t.Fatalf("caller = %q, want other", got)
+	}
 	if got := callerName(context.Background()); got != "unknown" {
 		t.Fatalf("caller = %q", got)
 	}
