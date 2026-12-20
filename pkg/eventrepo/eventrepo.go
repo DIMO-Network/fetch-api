@@ -189,18 +189,7 @@ func (s *Service) ListIndexesAdvanced(ctx context.Context, limit int, advancedOp
 		order = " ASC"
 	}
 	mods := []qm.QueryMod{
-		qm.Select(chindexer.SubjectColumn,
-			chindexer.TimestampColumn,
-			chindexer.TypeColumn,
-			chindexer.IDColumn,
-			chindexer.SourceColumn,
-			chindexer.ProducerColumn,
-			chindexer.DataContentTypeColumn,
-			chindexer.DataVersionColumn,
-			chindexer.ExtrasColumn,
-			chindexer.IndexKeyColumn,
-			chindexer.DataIndexKeyColumn,
-		),
+		indexSelect(),
 		qm.From(chindexer.TableName),
 		qm.OrderBy(chindexer.TimestampColumn + order),
 		qm.Limit(limit),
@@ -216,6 +205,52 @@ func (s *Service) ListIndexesAdvanced(ctx context.Context, limit int, advancedOp
 			mods = append(mods, mod)
 		}
 	}
+	return s.queryIndexes(ctx, limit, mods)
+}
+
+// ListIndexesForKeys returns the stored index rows of subject whose index_key
+// is one of keys. Anchoring on the subject keeps the lookup on the table's
+// primary key; callers get back the rows exactly as indexed, so the header and
+// the object reference come from the index, never from the caller.
+func (s *Service) ListIndexesForKeys(ctx context.Context, subject string, keys []string) ([]cloudevent.CloudEvent[ObjectInfo], error) {
+	if len(keys) == 0 {
+		return nil, nil
+	}
+	if len(keys) > maxQueryLimit {
+		return nil, fmt.Errorf("too many keys: %d > %d", len(keys), maxQueryLimit)
+	}
+	mods := []qm.QueryMod{
+		indexSelect(),
+		qm.From(chindexer.TableName),
+		qm.Where(chindexer.SubjectColumn+" = ?", subject),
+		qm.Where(chindexer.IndexKeyColumn+" IN (?)", keys),
+		qm.Limit(maxQueryLimit),
+	}
+	events, err := s.queryIndexes(ctx, len(keys), mods)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, nil
+	}
+	return events, err
+}
+
+func indexSelect() qm.QueryMod {
+	return qm.Select(chindexer.SubjectColumn,
+		chindexer.TimestampColumn,
+		chindexer.TypeColumn,
+		chindexer.IDColumn,
+		chindexer.SourceColumn,
+		chindexer.ProducerColumn,
+		chindexer.DataContentTypeColumn,
+		chindexer.DataVersionColumn,
+		chindexer.ExtrasColumn,
+		chindexer.IndexKeyColumn,
+		chindexer.DataIndexKeyColumn,
+	)
+}
+
+// queryIndexes runs an index query built by mods and scans its rows. It returns
+// sql.ErrNoRows (wrapped) when the query matches nothing.
+func (s *Service) queryIndexes(ctx context.Context, limit int, mods []qm.QueryMod) ([]cloudevent.CloudEvent[ObjectInfo], error) {
 	query, args := newQuery(mods...)
 	rows, err := s.chConn.Query(ctx, query, args...)
 	if err != nil {
@@ -603,6 +638,12 @@ func toCloudEvent(dbHdr *cloudevent.CloudEventHeader, raw []byte) (cloudevent.Ra
 	}
 	ev.Tags = grpc.TagsOrEmpty(ev.Tags)
 	return ev, nil
+}
+
+// ConvertSearchOptionsToAdvanced returns the AdvancedSearchOptions equivalent
+// of opts: every set field becomes a single-value In filter.
+func ConvertSearchOptionsToAdvanced(opts *grpc.SearchOptions) *grpc.AdvancedSearchOptions {
+	return convertSearchOptionsToAdvanced(opts)
 }
 
 // convertSearchOptionsToAdvanced converts basic SearchOptions to AdvancedSearchOptions

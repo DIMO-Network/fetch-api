@@ -24,6 +24,25 @@ service FetchService {
 
   // ListCloudEventsFromKeys fetches and returns the list of objects that match the specified index key
   rpc ListCloudEventsFromIndex(ListCloudEventsFromKeysRequest) returns (ListCloudEventsFromKeysResponse);
+
+  // GetDefinition returns the device definition of a vehicle from its latest
+  // dimo.document.devicedefinition document. It is the only RPC that needs no
+  // bearer token: it returns these fields and nothing else.
+  rpc GetDefinition(GetDefinitionRequest) returns (GetDefinitionResponse);
+}
+
+// GetDefinitionRequest names the vehicle whose device definition is wanted.
+message GetDefinitionRequest {
+  // The vehicle DID (did:erc721:<chainId>:<contract>:<tokenId>).
+  string subject = 1;
+}
+
+// GetDefinitionResponse holds the device definition fields of the document.
+message GetDefinitionResponse {
+  string device_definition_id = 1;
+  string make = 2;
+  string model = 3;
+  int32 year = 4;
 }
 
 // SearchOptions provides filtering options to narrow down the search results for objects

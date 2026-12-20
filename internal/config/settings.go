@@ -34,6 +34,10 @@ type Settings struct {
 	// SubjectRateLimitBurst is the burst on top of SubjectRateLimitPerSecond.
 	// Empty means the default; 0 derives it as 2x the rate.
 	SubjectRateLimitBurst string `yaml:"SUBJECT_RATE_LIMIT_BURST"`
+	// FetchGRPCRequireJWT refuses gRPC calls (other than GetDefinition) whose
+	// forwarded token is missing, invalid or does not grant the request. When
+	// false those calls are counted in fetch_grpc_auth_total and still run.
+	FetchGRPCRequireJWT bool `yaml:"FETCH_GRPC_REQUIRE_JWT"`
 }
 
 const (
