@@ -145,6 +145,7 @@ func newGraphQLHandler(es graphql.ExecutableSchema) *handler.Server {
 	srv := handler.New(es)
 	srv.SetParserTokenLimit(maxQueryTokens)
 	srv.SetValidationRulesFn(cappedValidationRules)
+	srv.Use(querySizeLimit{})
 	srv.AddTransport(transport.Options{})
 	srv.AddTransport(transport.GET{})
 	srv.AddTransport(transport.POST{})
@@ -158,6 +159,7 @@ func newMCPExecutor(es graphql.ExecutableSchema) mcpserver.GraphQLExecutor {
 	return mcpserver.NewGQLGenExecutor(es, func(e *executor.Executor) {
 		e.SetParserTokenLimit(maxQueryTokens)
 		e.SetDefaultRulesFn(cappedValidationRules)
+		e.Use(querySizeLimit{})
 		configureGQLExtensions(e)
 	})
 }

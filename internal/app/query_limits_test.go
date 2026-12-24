@@ -44,7 +44,7 @@ func limitsExecutor() mcpserver.GraphQLExecutor {
 func cappedQuery() string {
 	var b strings.Builder
 	b.WriteString(`{ latestIndex(did: "x") {`)
-	for range 300 {
+	for range 100 {
 		b.WriteString(" a:indexKey a:__typename")
 	}
 	b.WriteString(" } }")
